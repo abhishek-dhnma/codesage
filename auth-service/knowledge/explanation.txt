@@ -1,0 +1,24 @@
+# Auth Service - Deep Dive
+
+## Purpose & Decision Rationale
+The Auth Service is dedicated strictly to Identity and Access Management. 
+
+**Why did I make it this way?**
+In a monolith, everything is mashed together. By breaking authentication into its own microservice, we ensure that:
+1. **Isolation:** If the Review Service crashes because of a bad code snippet, users can still log in and view their profile.
+2. **Security:** Only this service needs access to the secure user credentials in the MongoDB database. The other services only ever see a verified JWT token.
+
+## How it works (Up and Down the Flow)
+1. **Up Flow:** A user submits their username/password to `/api/auth/login`.
+2. **Action:** This service checks the MongoDB database. If the credentials match, it uses a highly secure secret string to sign a JWT (JSON Web Token).
+3. **Down Flow:** It returns the JWT token to the UI. For every future request to the Gateway, the UI will attach this token, proving who the user is without needing to send a password again.
+
+## Key Code Snippet
+In the `application.yml`, we configure the JWT Secret. This secret is the "master key" used to digitally sign tokens.
+
+```yaml
+jwt:
+  secret: a-very-secure-secret-key-that-is-at-least-32-bytes-long
+  expiration: 86400000 # 24 hours
+```
+*When fully implemented, the AuthController will use this secret via the JJWT library to build and parse tokens.*

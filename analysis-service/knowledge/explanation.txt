@@ -1,0 +1,39 @@
+# Analysis Service - Deep Dive
+
+## Purpose & Decision Rationale
+This is the "AI Brain" or "Worker Node" of the architecture. It doesn't even have REST controllers. It only talks to Kafka and Google's Gemini API.
+
+**Why did I make it this way?**
+1. **Fault Tolerance:** What if the Google Gemini API goes down for 5 minutes? In a normal app, user requests would fail. Because we use Kafka, if Gemini fails, the message stays safely in the Kafka queue. The Analysis Service can try again later without losing any user data!
+2. **Scalability:** If thousands of users submit code, one Analysis Service might be too slow. You can spin up 10 instances of this service, and Kafka will automatically load-balance the messages among them (using Consumer Groups).
+
+## Where is the API Key used?
+The API key is injected via `application.yml` into `GeminiAnalysisService.java` using Spring's `@Value` annotation. It is then appended to the HTTP URL when making the REST call to Google's servers.
+
+## How it works (Up and Down the Flow)
+1. **Up Flow:** It uses `@KafkaListener` to constantly watch the `review-requests` topic.
+2. **Action:**
+   - It pulls a message, splitting it into `reviewId` and `code`.
+   - It formats a specific JSON payload according to Google Gemini's REST specifications.
+   - It executes an HTTP POST to Google.
+3. **Down Flow:** Once Google responds with the review text, it bundles the `reviewId` and the AI text, and publishes it to a totally different Kafka topic called `review-results`.
+
+## Key Code Snippet
+From `GeminiAnalysisService.java`:
+```java
+@KafkaListener(topics = "review-requests", groupId = "analysis-group")
+public void consumeReviewRequest(String payload) {
+    // 1. Get the code from Kafka
+    String[] parts = payload.split(":::", 2);
+    String reviewId = parts[0];
+    
+    // 2. Wrap it in a prompt for Gemini
+    String prompt = "Please review this code for bugs: " + parts[1];
+    
+    // 3. (Mocked) Wait for AI response
+    String response = "Mock Gemini Review: Code looks good!";
+    
+    // 4. Send the answer back to a NEW Kafka topic for the Notification service to read
+    kafkaTemplate.send("review-results", reviewId, reviewId + ":::" + response);
+}
+```

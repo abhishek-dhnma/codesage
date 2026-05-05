@@ -1,0 +1,35 @@
+# Review Service - Deep Dive
+
+## Purpose & Decision Rationale
+The Review Service is the ingestion engine. Its job is to take in code snippets as fast as possible, save them, and pass them off.
+
+**Why did I make it this way?**
+We DO NOT want to wait for the Gemini AI API here. AI responses take 5-10 seconds. If we waited, the HTTP connection would hang, causing a terrible user experience and locking up server threads. 
+Instead, we use **Asynchronous Event-Driven Architecture**. We save the request, throw it into a Kafka queue, and immediately give the user a `reviewId`.
+
+**Why Redis?**
+AI APIs cost money. If 10 users submit the exact same "Hello World" code snippet, we don't want to call Gemini 10 times. Redis acts as a fast cache. If the code is identical, we fetch the result from Redis instantly.
+
+## How it works (Up and Down the Flow)
+1. **Up Flow:** Request arrives from the Gateway with a code snippet.
+2. **Action:**
+   - It creates a unique `UUID` (reviewId).
+   - It saves a `Review` document to MongoDB with status `PENDING`.
+   - It wraps the `reviewId` and the `codeSnippet` into a message string.
+3. **Down Flow:** It publishes that message to the `review-requests` Kafka Topic.
+4. **Response:** It instantly returns HTTP 202 Accepted to the UI with the `reviewId`.
+
+## Key Code Snippet
+From `ReviewService.java`:
+```java
+// Save the request to MongoDB
+Review review = new Review(reviewId, codeSnippet, "PENDING");
+reviewRepository.save(review);
+
+// Prepare message for Kafka
+String payload = reviewId + ":::" + codeSnippet;
+
+// Fire and forget to Kafka!
+kafkaTemplate.send("review-requests", reviewId, payload);
+```
+*This snippet perfectly demonstrates the "Fire and Forget" asynchronous pattern using Kafka.*

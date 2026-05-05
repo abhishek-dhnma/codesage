@@ -1,0 +1,42 @@
+# Notification Service - Deep Dive
+
+## Purpose & Decision Rationale
+The Notification Service acts as the delivery mechanism. It bridges the gap between the asynchronous background processing (Kafka/Gemini) and the synchronous frontend (UI Browser).
+
+**Why did I make it this way?**
+The Review Service is busy ingesting thousands of requests; we don't want the frontend constantly asking the Review Service "Are you done yet?". 
+Instead, we dedicated a specific service to handle UI polling and result storage. Eventually, this service is the perfect place to implement WebSockets or Server-Sent Events (SSE) so we don't even have to poll!
+
+## How it works (Up and Down the Flow)
+1. **Kafka Flow (Inbound):** It listens to the `review-results` Kafka topic. When the Analysis Service finishes a review, this service picks up the message.
+2. **Action:** It splits the message to get the `reviewId` and the `resultText`, and saves it into an in-memory `ConcurrentHashMap` (a thread-safe storage). In a production app, this could also update the MongoDB document status to `COMPLETED`.
+3. **REST Flow (Outbound):** Every 2 seconds, the UI's JavaScript calls `GET /api/notifications/{reviewId}`. The `NotificationController` checks the map.
+   - If the ID is not there yet, it returns `{"status": "PENDING"}`.
+   - If the ID is there, it returns `{"status": "COMPLETED", "result": "..."}`.
+
+## Key Code Snippet
+From `NotificationApplication.java`:
+```java
+@KafkaListener(topics = "review-results", groupId = "notification-group")
+public void consumeReviewResult(String message) {
+    // We got a finished AI review from Kafka!
+    String[] parts = message.split(":::", 2);
+    if (parts.length == 2) {
+        // Save it so the Controller can find it when the UI asks for it
+        notificationStore.saveResult(parts[0], parts[1]);
+    }
+}
+```
+And in `NotificationController.java`:
+```java
+@GetMapping("/{reviewId}")
+public ResponseEntity<?> getReviewResult(@PathVariable String reviewId) {
+    String result = notificationStore.getResult(reviewId);
+    if (result == null) {
+        // The AI isn't done yet, tell the UI to keep waiting
+        return ResponseEntity.ok(Map.of("status", "PENDING"));
+    }
+    // The AI is done! Give the text to the UI.
+    return ResponseEntity.ok(Map.of("status", "COMPLETED", "result", result));
+}
+```

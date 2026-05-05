@@ -1,0 +1,29 @@
+# API Gateway - Deep Dive
+
+## Purpose & Decision Rationale
+The API Gateway is the "Front Door" of the CodeSage platform. Instead of having the frontend (UI) directly talk to multiple services (Review on port 8082, Notification on port 8084), it only talks to the Gateway on port 8080.
+
+**Why did I make it this way?**
+1. **Security & Auth:** It acts as a shield. In the future, we will put JWT token validation here. If a user is not logged in, the Gateway rejects them before they ever reach the internal microservices.
+2. **CORS:** Browsers hate talking to multiple ports/domains due to Cross-Origin Resource Sharing rules. By routing everything through 8080, the browser is happy.
+3. **Simplicity:** The UI doesn't need to know the architecture. It just asks the gateway for `/api/review/...` and the gateway handles the complexity.
+
+## How it works (Up and Down the Flow)
+1. **Up Flow (Inbound):** The Browser sends a request to `http://localhost:8080/api/review/submit`.
+2. **Gateway Action:** The Gateway matches `/api/review/**` to the `review-service` in its YAML config.
+3. **Down Flow (Outbound):** It invisibly forwards the exact HTTP request to `http://localhost:8082/api/review/submit`. When the Review Service responds, the Gateway catches the response and passes it back to the UI.
+
+## Key Code Snippet
+The magic happens entirely in the configuration file (`src/main/resources/application.yml`). There is almost no Java code needed!
+
+```yaml
+spring:
+  cloud:
+    gateway:
+      routes:
+        - id: review-service
+          uri: http://localhost:8082
+          predicates:
+            - Path=/api/review/**
+```
+*This snippet says: "If a request URL contains `/api/review`, immediately forward it to port 8082."*
